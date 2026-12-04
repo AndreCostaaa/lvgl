@@ -88,6 +88,11 @@ uint8_t lv_color_format_get_bpp(lv_color_format_t cf)
     }
 }
 
+uint32_t lv_color_format_get_stride(lv_color_format_t cf, uint32_t w)
+{
+    return (w * lv_color_format_get_bpp(cf) + 7) >> 3;
+}
+
 bool lv_color_format_has_alpha(lv_color_format_t src_cf)
 {
     switch(src_cf) {

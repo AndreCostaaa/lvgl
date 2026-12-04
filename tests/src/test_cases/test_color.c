@@ -48,6 +48,55 @@ void test_color_format_get_bpp(void)
     }
 }
 
+void test_color_format_get_stride(void)
+{
+    struct {
+        lv_color_format_t format;
+        uint32_t w;
+        uint32_t expected_stride;
+    } test_cases[] = {
+        /*Sub-byte formats round a partial last byte up*/
+        {LV_COLOR_FORMAT_I1, 1, 1},
+        {LV_COLOR_FORMAT_I1, 8, 1},
+        {LV_COLOR_FORMAT_A1, 9, 2},
+        {LV_COLOR_FORMAT_I2, 3, 1},
+        {LV_COLOR_FORMAT_A2, 5, 2},
+        {LV_COLOR_FORMAT_I4, 2, 1},
+        {LV_COLOR_FORMAT_A4, 3, 2},
+        {LV_COLOR_FORMAT_NEMA_TSC6, 4, 3},
+        /*Whole-byte formats are width * pixel size*/
+        {LV_COLOR_FORMAT_L8, 7, 7},
+        {LV_COLOR_FORMAT_A8, 13, 13},
+        {LV_COLOR_FORMAT_I8, 1, 1},
+        {LV_COLOR_FORMAT_ARGB2222, 5, 5},
+        {LV_COLOR_FORMAT_AL88, 3, 6},
+        {LV_COLOR_FORMAT_RGB565, 3, 6},
+        {LV_COLOR_FORMAT_RGB565_SWAPPED, 5, 10},
+        {LV_COLOR_FORMAT_YUY2, 4, 8},
+        {LV_COLOR_FORMAT_ARGB1555, 7, 14},
+        {LV_COLOR_FORMAT_ARGB4444, 9, 18},
+        {LV_COLOR_FORMAT_ARGB8565, 5, 15},
+        {LV_COLOR_FORMAT_RGB888, 16, 48},
+        {LV_COLOR_FORMAT_ARGB8888, 3, 12},
+        {LV_COLOR_FORMAT_ARGB8888_PREMULTIPLIED, 1, 4},
+        {LV_COLOR_FORMAT_XRGB8888, 100, 400},
+        /*RGB565A8 keeps its alpha in a separate plane: the stride is the RGB565 row*/
+        {LV_COLOR_FORMAT_RGB565A8, 3, 6},
+        /*Zero width*/
+        {LV_COLOR_FORMAT_ARGB8888, 0, 0},
+        {LV_COLOR_FORMAT_I1, 0, 0},
+        /*Unknown format*/
+        {LV_COLOR_FORMAT_UNKNOWN, 10, 0},
+    };
+
+    for(size_t i = 0; i < sizeof(test_cases) / sizeof(test_cases[0]); i++) {
+        char msg[32];
+        lv_snprintf(msg, sizeof(msg), "case %d", (int)i);
+        TEST_ASSERT_EQUAL_UINT32_MESSAGE(test_cases[i].expected_stride,
+                                         lv_color_format_get_stride(test_cases[i].format, test_cases[i].w), msg);
+    }
+}
+
 void test_color_format_has_alpha(void)
 {
     struct {

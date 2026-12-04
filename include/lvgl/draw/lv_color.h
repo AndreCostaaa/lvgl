@@ -238,6 +238,15 @@ uint8_t lv_color_format_get_bpp(lv_color_format_t cf);
 uint8_t lv_color_format_get_size(lv_color_format_t cf);
 
 /**
+ * Get the size of one row of pixels, without any alignment or padding
+ * @param cf        a color format (`LV_COLOR_FORMAT_...`)
+ * @param w         the width in pixels
+ * @return          the row size in bytes, a partial last byte counted as a whole one.
+ *                  0 for an unknown color format.
+ */
+uint32_t lv_color_format_get_stride(lv_color_format_t cf, uint32_t w);
+
+/**
  * Check if a color format has alpha channel or not
  * @param src_cf    a color format (`LV_COLOR_FORMAT_...`)
  * @return          true: has alpha channel; false: doesn't have alpha channel
