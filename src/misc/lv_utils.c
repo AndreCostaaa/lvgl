@@ -77,7 +77,16 @@ lv_result_t lv_draw_buf_save_to_file(const lv_draw_buf_t * draw_buf, const char 
         return LV_RESULT_INVALID;
     }
 
-    res = lv_fs_write(&file, draw_buf->data, draw_buf->data_size, &bw);
+    /*The file holds the whole buffer, palette included*/
+    lv_draw_buf_mapping_t mapping;
+    if(lv_draw_buf_map((lv_draw_buf_t *)draw_buf, NULL, LV_DRAW_BUF_ACCESS_READ, &mapping) != LV_RESULT_OK) {
+        LV_LOG_ERROR("map draw_buf failed");
+        lv_fs_close(&file);
+        return LV_RESULT_INVALID;
+    }
+    const uint8_t * data = mapping.palette ? (const uint8_t *)mapping.palette : mapping.data;
+    res = lv_fs_write(&file, data, draw_buf->data_size, &bw);
+    lv_draw_buf_unmap(&mapping);
     if(res != LV_FS_RES_OK || bw != draw_buf->data_size) {
         LV_LOG_ERROR("write draw_buf->data failed");
         lv_fs_close(&file);
