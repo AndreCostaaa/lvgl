@@ -467,6 +467,9 @@ void lv_display_refr_timer(lv_timer_t * timer)
     invalidate_current_area(disp_refr->bottom_layer);
     LV_PROFILER_LAYOUT_END_TAG("invadiate_new");
 
+    /*Planes follow their widgets: buffer size, window position and opacity*/
+    if(disp_refr->plane_ifc) lv_display_plane_refr_begin(disp_refr);
+
     /*Do nothing if there is no active screen*/
     if(disp_refr->act_scr == NULL) {
         disp_refr->inv_p = 0;
@@ -575,8 +578,12 @@ void lv_obj_refr(lv_layer_t * layer, lv_obj_t * obj)
 
     if(lv_obj_is_hidden(obj)) return;
 
-    /*Objects assigned to a plane are drawn only when that plane is rendered*/
-    if(obj->spec_attr && obj->spec_attr->plane && obj->spec_attr->plane != disp_refr->plane_refr) return;
+    /*A plane's widget is drawn only when its plane is rendered. It is the window: its
+     *opacity is the window's and it isn't transformed, so draw it without a layer*/
+    if(obj->spec_attr && obj->spec_attr->plane) {
+        if(obj->spec_attr->plane == disp_refr->plane_refr) lv_obj_redraw(layer, obj);
+        return;
+    }
 
     /*If `opa_layered != LV_OPA_COVER` draw the widget on a new layer and blend that layer with the given opacity.*/
     const lv_opa_t opa_layered = lv_obj_get_style_opa_layered_internal(obj, LV_PART_MAIN);

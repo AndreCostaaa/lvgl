@@ -1689,6 +1689,14 @@ static void transform_point_array(const lv_obj_t * obj, lv_point_t * p, size_t p
 
 static lv_result_t invalidate_area_core(const lv_obj_t * obj, lv_area_t * area_tmp)
 {
+    /*Only the plane the object is drawn on needs a redraw*/
+    lv_display_plane_t * plane = lv_display_plane_of_obj(obj);
+    if(plane) {
+        if(!lv_display_plane_area_is_visible(plane, obj, area_tmp)) return LV_RESULT_INVALID;
+        lv_display_plane_invalidate_area(plane, area_tmp);
+        return LV_RESULT_OK;
+    }
+
     if(!lv_obj_area_is_visible(obj, area_tmp)) return LV_RESULT_INVALID;
 #if LV_DRAW_TRANSFORM_USE_MATRIX
     /**
@@ -1703,13 +1711,6 @@ static lv_result_t invalidate_area_core(const lv_obj_t * obj, lv_area_t * area_t
         lv_area_increase(area_tmp, 5, 5);
     }
 #endif
-
-    /*Only the plane the object is drawn on needs a redraw*/
-    lv_display_plane_t * plane = lv_display_plane_of_obj(obj);
-    if(plane) {
-        lv_display_plane_invalidate_area(plane, area_tmp);
-        return LV_RESULT_OK;
-    }
 
     lv_result_t res = lv_inv_area(lv_obj_get_display(obj), area_tmp);
     return res;

@@ -220,6 +220,8 @@ typedef struct _lv_keyboard_t lv_keyboard_t;
 
 typedef struct _lv_led_t lv_led_t;
 
+typedef struct _lv_plane_t lv_plane_t;
+
 typedef struct _lv_line_t lv_line_t;
 
 typedef struct _lv_msgbox_t lv_msgbox_t;

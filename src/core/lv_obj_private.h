@@ -40,7 +40,7 @@ typedef struct _lv_obj_spec_attr_t {
     const char * name;              /**< Pointer to the name */
 #endif
     lv_point_t scroll;              /**< The current X/Y scroll offset*/
-    lv_display_plane_t * plane;     /**< Plane this subtree is drawn on, NULL: its parent's (spike)*/
+    lv_display_plane_t * plane;     /**< Set on an active lv_plane: its subtree is drawn on this plane (spike)*/
 
     int32_t ext_click_pad;          /**< Extra click padding in all direction*/
     int32_t ext_draw_size;          /**< EXTend the size in every direction for drawing.*/

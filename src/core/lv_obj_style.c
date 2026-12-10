@@ -7,6 +7,7 @@
  *      INCLUDES
  *********************/
 #include "lv_obj_private.h"
+#include "../display/lv_display_plane_private.h"
 #include "../lvgl_public.h"
 #include "../misc/lv_anim_private.h"
 #include "../misc/lv_bidi_private.h"
@@ -277,7 +278,10 @@ void lv_obj_refresh_style(lv_obj_t * obj, lv_part_t part, lv_style_prop_t prop)
 
     LV_PROFILER_STYLE_BEGIN;
 
-    lv_obj_invalidate(obj);
+    /*Moving or fading a plane changes only its window: nothing to redraw*/
+    if(lv_display_plane_is_window_prop(obj, prop)) lv_display_send_event(lv_obj_get_display(obj),
+                                                                              LV_EVENT_REFR_REQUEST, NULL);
+    else lv_obj_invalidate(obj);
 
     bool is_layout_refr = lv_style_prop_has_flag(prop, LV_STYLE_PROP_FLAG_LAYOUT_UPDATE);
     bool is_ext_draw = lv_style_prop_has_flag(prop, LV_STYLE_PROP_FLAG_EXT_DRAW_UPDATE);
@@ -324,7 +328,7 @@ void lv_obj_refresh_style(lv_obj_t * obj, lv_part_t part, lv_style_prop_t prop)
         lv_obj_refresh_ext_draw_size(obj);
     }
 
-    lv_obj_invalidate(obj);
+    if(!lv_display_plane_is_window_prop(obj, prop)) lv_obj_invalidate(obj);
 
     if(prop == LV_STYLE_PROP_ANY || (is_inheritable && (is_ext_draw || is_layout_refr))) {
         if(part != LV_PART_SCROLLBAR) {

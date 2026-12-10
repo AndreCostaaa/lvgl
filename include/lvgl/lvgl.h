@@ -187,6 +187,7 @@
 #include "widgets/lv_keyboard.h"
 #include "widgets/lv_label.h"
 #include "widgets/lv_led.h"
+#include "widgets/lv_plane.h"
 #include "widgets/lv_line.h"
 #include "widgets/lv_lottie.h"
 #include "widgets/lv_msgbox.h"

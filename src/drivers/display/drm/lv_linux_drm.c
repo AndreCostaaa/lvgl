@@ -61,12 +61,18 @@ typedef struct {
     uint32_t count_props;
     drmModePropertyPtr props[64];
     drm_buffer_t bufs[BUFFER_CNT];      /* Overlays only: the primary uses drm_dev->drm_bufs */
+    drm_buffer_t retired[BUFFER_CNT];   /* Replaced by a resize, may be on screen until the next commit */
     lv_draw_buf_t * shadow;             /* Overlays: cached render buffer, copied to bufs at flush */
     uint32_t next_buf;
     drm_buffer_t * staged;              /* To show at the next commit, NULL: unchanged */
     drm_buffer_t * shown;
     lv_display_plane_window_t window;
+    int32_t zpos;
+    int32_t w;
+    int32_t h;
+    uint32_t fourcc;
     bool in_use;
+    bool releasing;                     /* Deleted: switched off at the next commit, then free */
     bool is_primary;
 } drm_hw_plane_t;
 
@@ -134,6 +140,9 @@ static void drm_flush_wait(lv_display_t * drm_dev);
 static void drm_flush(lv_display_t * disp, const lv_area_t * area, uint8_t * px_map);
 static void drm_dmabuf_set_active_buf(lv_event_t * event);
 static void drm_del_event_cb(lv_event_t * event);
+#if !LV_USE_LINUX_DRM_GBM_BUFFERS
+static void hw_plane_free_buffers(drm_dev_t * drm_dev, drm_hw_plane_t * hw);
+#endif
 
 /**********************
  *  STATIC VARIABLES
@@ -1194,17 +1203,7 @@ static void drm_del_event_cb(lv_event_t * e)
         for(uint32_t i = 0; i < hw->count_props; i++) drmModeFreeProperty(hw->props[i]);
         hw->count_props = 0;
         if(hw->is_primary) continue;
-        lv_draw_buf_destroy(hw->shadow);
-        hw->shadow = NULL;
-        for(int i = 0; i < BUFFER_CNT; i++) {
-            drm_buffer_t * b = &hw->bufs[i];
-            if(b->fb_handle) drmModeRmFB(drm_dev->fd, b->fb_handle);
-            if(b->map && b->map != MAP_FAILED) munmap(b->map, b->size);
-            if(b->handle) {
-                struct drm_mode_destroy_dumb d = { .handle = b->handle };
-                drmIoctl(drm_dev->fd, DRM_IOCTL_MODE_DESTROY_DUMB, &d);
-            }
-        }
+        hw_plane_free_buffers(drm_dev, hw);
     }
 #endif
 
@@ -1338,7 +1337,7 @@ static uint32_t find_free_overlay(drm_dev_t * drm_dev, uint32_t fourcc)
         bool ok = (plane->possible_crtcs & (1 << drm_dev->crtc_idx)) &&
                   !hw_plane_is_used(drm_dev, plane->plane_id) &&
                   get_plane_type(drm_dev, plane->plane_id) == DRM_PLANE_TYPE_OVERLAY;
-        if(ok) {
+        if(ok && fourcc) {
             ok = false;
             for(uint32_t j = 0; j < plane->count_formats; j++) {
                 if(plane->formats[j] == fourcc) ok = true;
@@ -1384,28 +1383,58 @@ static int alloc_dumb_sized(drm_dev_t * drm_dev, drm_buffer_t * buf, uint32_t w,
     return 0;
 }
 
-static lv_result_t plane_create_cb(lv_display_t * disp, lv_display_plane_t * plane,
-                                   const lv_display_plane_config_t * config,
-                                   const lv_display_plane_window_t * window)
+static bool plane_supports_format(drm_dev_t * drm_dev, uint32_t plane_id, uint32_t fourcc)
+{
+    bool ok = false;
+    drmModePlanePtr plane = drmModeGetPlane(drm_dev->fd, plane_id);
+    if(!plane) return false;
+    for(uint32_t j = 0; j < plane->count_formats; j++) {
+        if(plane->formats[j] == fourcc) ok = true;
+    }
+    drmModeFreePlane(plane);
+    return ok;
+}
+
+static void free_dumb(drm_dev_t * drm_dev, drm_buffer_t * b)
+{
+    if(b->fb_handle) drmModeRmFB(drm_dev->fd, b->fb_handle);
+    if(b->map && b->map != MAP_FAILED) munmap(b->map, b->size);
+    if(b->handle) {
+        struct drm_mode_destroy_dumb d = { .handle = b->handle };
+        drmIoctl(drm_dev->fd, DRM_IOCTL_MODE_DESTROY_DUMB, &d);
+    }
+    lv_memzero(b, sizeof(*b));
+}
+
+static void hw_plane_free_buffers(drm_dev_t * drm_dev, drm_hw_plane_t * hw)
+{
+    for(int i = 0; i < BUFFER_CNT; i++) {
+        free_dumb(drm_dev, &hw->bufs[i]);
+        free_dumb(drm_dev, &hw->retired[i]);
+    }
+    lv_draw_buf_destroy(hw->shadow);
+    hw->shadow = NULL;
+    hw->staged = NULL;
+    hw->shown = NULL;
+    hw->w = 0;
+    hw->h = 0;
+    hw->fourcc = 0;
+}
+
+static lv_result_t plane_create_cb(lv_display_t * disp, lv_display_plane_t * plane)
 {
     drm_dev_t * drm_dev = lv_display_get_driver_data(disp);
 
     /* The primary keeps the plane and buffers set up by lv_linux_drm_set_file() */
-    if(lv_display_get_primary_plane(disp) == NULL) {
+    if(lv_display_plane_is_primary(plane)) {
         drm_hw_plane_t * hw = &drm_dev->hw_planes[0];
         hw->plane_id = drm_dev->plane_id;
         hw->is_primary = true;
         hw->in_use = true;
-        hw->window = *window;
+        hw->zpos = 0;
         if(hw_plane_load_props(drm_dev, hw)) return LV_RESULT_INVALID;
         lv_display_plane_set_driver_data(plane, hw);
         return LV_RESULT_OK;
-    }
-
-    uint32_t fourcc = cf_to_fourcc(config->cf);
-    if(fourcc == 0) {
-        LV_LOG_WARN("color format %d can't be blended by the display controller", config->cf);
-        return LV_RESULT_INVALID;
     }
 
     drm_hw_plane_t * hw = NULL;
@@ -1417,51 +1446,98 @@ static lv_result_t plane_create_cb(lv_display_t * disp, lv_display_plane_t * pla
     }
     if(hw == NULL) return LV_RESULT_INVALID;
 
-    uint32_t plane_id = find_free_overlay(drm_dev, fourcc);
+    uint32_t plane_id = find_free_overlay(drm_dev, 0);
     if(plane_id == 0) {
         LV_LOG_WARN("no free overlay plane");
         return LV_RESULT_INVALID;
     }
 
+    /* A slot used before still has its last plane's buffers. That plane was switched off by a
+     * commit the core waited for, so they aren't on screen anymore */
+    hw_plane_free_buffers(drm_dev, hw);
+    for(uint32_t i = 0; i < hw->count_props; i++) drmModeFreeProperty(hw->props[i]);
     lv_memzero(hw, sizeof(*hw));
+
     hw->plane_id = plane_id;
     if(hw_plane_load_props(drm_dev, hw)) return LV_RESULT_INVALID;
-
-    uint32_t w = lv_area_get_width(&config->area);
-    uint32_t h = lv_area_get_height(&config->area);
-    uint32_t bpp = lv_color_format_get_bpp(config->cf);
-    for(int i = 0; i < BUFFER_CNT; i++) {
-        if(alloc_dumb_sized(drm_dev, &hw->bufs[i], w, h, bpp, fourcc)) return LV_RESULT_INVALID;
-    }
-
-    /* Dumb buffers are mapped uncached: render into cached memory so blending doesn't read
-     * them back, and copy the result once per frame */
-    hw->shadow = lv_draw_buf_create(w, h, config->cf, LV_STRIDE_AUTO);
-    if(hw->shadow == NULL) return LV_RESULT_INVALID;
-
     hw->in_use = true;
-    hw->window = *window;
-    lv_display_plane_set_draw_buffers(plane, hw->shadow, NULL);
     lv_display_plane_set_driver_data(plane, hw);
-    LV_LOG_USER("plane %u: %" LV_PRIu32 "x%" LV_PRIu32 " zpos %" LV_PRId32, plane_id, w, h, config->zpos);
     return LV_RESULT_OK;
 }
 
 static lv_result_t plane_configure_cb(lv_display_t * disp, lv_display_plane_t * plane,
-                                      const lv_display_plane_window_t * window)
+                                      const lv_display_plane_config_t * config)
+{
+    drm_dev_t * drm_dev = lv_display_get_driver_data(disp);
+    drm_hw_plane_t * hw = lv_display_plane_get_driver_data(plane);
+
+    if(hw->is_primary) return config->cf == lv_display_get_color_format(disp) ? LV_RESULT_OK : LV_RESULT_INVALID;
+
+    uint32_t fourcc = cf_to_fourcc(config->cf);
+    if(fourcc == 0 || !plane_supports_format(drm_dev, hw->plane_id, fourcc)) {
+        LV_LOG_WARN("color format %d can't be blended by plane %u", config->cf, hw->plane_id);
+        return LV_RESULT_INVALID;
+    }
+
+    if(config->width == hw->w && config->height == hw->h && fourcc == hw->fourcc) {
+        hw->zpos = config->zpos;
+        return LV_RESULT_OK;
+    }
+
+    drm_buffer_t bufs[BUFFER_CNT];
+    lv_memzero(bufs, sizeof(bufs));
+    uint32_t bpp = lv_color_format_get_bpp(config->cf);
+    for(int i = 0; i < BUFFER_CNT; i++) {
+        if(alloc_dumb_sized(drm_dev, &bufs[i], config->width, config->height, bpp, fourcc)) {
+            for(int j = 0; j < BUFFER_CNT; j++) free_dumb(drm_dev, &bufs[j]);
+            return LV_RESULT_INVALID;
+        }
+    }
+
+    /* Dumb buffers are mapped uncached: render into cached memory so blending doesn't read
+     * them back, and copy the result once per frame */
+    lv_draw_buf_t * shadow = lv_draw_buf_create(config->width, config->height, config->cf, LV_STRIDE_AUTO);
+    if(shadow == NULL) {
+        for(int j = 0; j < BUFFER_CNT; j++) free_dumb(drm_dev, &bufs[j]);
+        return LV_RESULT_INVALID;
+    }
+
+    /* The core waited for the last commit: the buffers retired before are off screen. The ones
+     * replaced now may be on screen until the next commit, so keep them until then */
+    if(hw->shown >= hw->retired && hw->shown < hw->retired + BUFFER_CNT) hw->shown = NULL;
+    for(int i = 0; i < BUFFER_CNT; i++) free_dumb(drm_dev, &hw->retired[i]);
+    if(hw->shown) hw->shown = hw->retired + (hw->shown - hw->bufs);
+    lv_memcpy(hw->retired, hw->bufs, sizeof(bufs));
+    lv_memcpy(hw->bufs, bufs, sizeof(bufs));
+    hw->staged = NULL;
+    hw->next_buf = 0;
+
+    lv_draw_buf_destroy(hw->shadow);
+    hw->shadow = shadow;
+    hw->w = config->width;
+    hw->h = config->height;
+    hw->fourcc = fourcc;
+    hw->zpos = config->zpos;
+    lv_display_plane_set_draw_buffers(plane, shadow, NULL);
+    LV_LOG_USER("plane %u: %" LV_PRId32 "x%" LV_PRId32 " zpos %" LV_PRId32, hw->plane_id, config->width,
+                config->height, config->zpos);
+    return LV_RESULT_OK;
+}
+
+static void plane_window_cb(lv_display_t * disp, lv_display_plane_t * plane, const lv_display_plane_window_t * window)
 {
     LV_UNUSED(disp);
     drm_hw_plane_t * hw = lv_display_plane_get_driver_data(plane);
     hw->window = *window;
-    return LV_RESULT_OK;
 }
 
 static void plane_delete_cb(lv_display_t * disp, lv_display_plane_t * plane)
 {
     LV_UNUSED(disp);
-    /* Spike: switched off at the next commit; its buffers are freed with the display */
+    /* Switched off at the next commit; its buffers are freed when the slot is used again */
     drm_hw_plane_t * hw = lv_display_plane_get_driver_data(plane);
     hw->window.enabled = false;
+    hw->releasing = true;
 }
 
 static void plane_flush_cb(lv_display_t * disp, lv_display_plane_t * plane, const lv_area_t * area,
@@ -1472,7 +1548,8 @@ static void plane_flush_cb(lv_display_t * disp, lv_display_plane_t * plane, cons
     drm_hw_plane_t * hw = lv_display_plane_get_driver_data(plane);
 
     if(!hw->is_primary) {
-        /* The other dumb buffer isn't on screen: the core waited for the previous commit */
+        /* Wait for the previous commit so that the dumb buffer written next isn't on screen */
+        lv_display_wait_flush(disp);
         drm_buffer_t * dest = &hw->bufs[hw->next_buf];
         hw->next_buf = (hw->next_buf + 1) % BUFFER_CNT;
         uint32_t row_size = LV_MIN(buf->header.stride, dest->pitch);
@@ -1517,7 +1594,7 @@ static void plane_commit_cb(lv_display_t * disp)
     for(int i = 1; i < count; i++) {
         drm_hw_plane_t * p = order[i];
         int j = i - 1;
-        while(j >= 0 && order[j]->window.zpos > p->window.zpos) {
+        while(j >= 0 && order[j]->zpos > p->zpos) {
             order[j + 1] = order[j];
             j--;
         }
@@ -1534,6 +1611,10 @@ static void plane_commit_cb(lv_display_t * disp)
         if(!hw->window.enabled || hw->shown == NULL) {
             hw_plane_add_prop(drm_dev, hw, "FB_ID", 0);
             hw_plane_add_prop(drm_dev, hw, "CRTC_ID", 0);
+            if(hw->releasing) {
+                hw->releasing = false;
+                hw->in_use = false;
+            }
             continue;
         }
 
@@ -1563,6 +1644,7 @@ static void plane_commit_cb(lv_display_t * disp)
 static const lv_display_plane_interface_t drm_plane_interface = {
     .create_cb = plane_create_cb,
     .configure_cb = plane_configure_cb,
+    .window_cb = plane_window_cb,
     .delete_cb = plane_delete_cb,
     .flush_cb = plane_flush_cb,
     .commit_cb = plane_commit_cb,
