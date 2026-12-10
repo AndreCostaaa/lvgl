@@ -8,6 +8,7 @@
  *********************/
 
 #include "../display/lv_display_private.h"
+#include "../display/lv_display_plane_private.h"
 #include "../misc/lv_event_private.h"
 #include "../misc/lv_anim_private.h"
 #include "../draw/lv_draw_private.h"
@@ -203,6 +204,9 @@ void lv_display_delete(lv_display_t * disp)
     }
     const bool was_default = disp == lv_display_get_default();
     const bool was_refr = disp == lv_refr_get_disp_refreshing();
+
+    /*The driver releases its planes while its data still exists*/
+    if(disp->plane_ifc) lv_display_plane_delete_all(disp);
 
     lv_display_send_event(disp, LV_EVENT_DELETE, NULL);
     lv_event_mark_deleted(disp);

@@ -13,6 +13,7 @@
 #include "lv_obj_private.h"
 #include "lv_obj_event_private.h"
 #include "../display/lv_display_private.h"
+#include "../display/lv_display_plane_private.h"
 #include "../misc/lv_timer_private.h"
 #include "../draw/lv_draw_private.h"
 #include "lv_global.h"
@@ -474,7 +475,10 @@ void lv_display_refr_timer(lv_timer_t * timer)
     }
 
     /*Skip the frame if nothing is invalid*/
-    if(disp_refr->inv_p == 0) goto refr_finish;
+    if(disp_refr->inv_p == 0) {
+        if(disp_refr->plane_ifc) lv_display_plane_refr(disp_refr, false);
+        goto refr_finish;
+    }
 
     /*Expand the invalidated areas for blur objects before joining them*/
     lv_obj_invalidate_expand_blur(disp_refr);
@@ -499,6 +503,11 @@ void lv_display_refr_timer(lv_timer_t * timer)
     lv_memzero(disp_refr->inv_areas, sizeof(disp_refr->inv_areas));
     lv_memzero(disp_refr->inv_area_joined, sizeof(disp_refr->inv_area_joined));
     disp_refr->inv_p = 0;
+
+    if(disp_refr->plane_ifc) {
+        lv_display_plane_refr(disp_refr, disp_refr->plane_primary_flushed);
+        disp_refr->plane_primary_flushed = 0;
+    }
 
 refr_finish:
 
@@ -527,6 +536,7 @@ lv_obj_t * lv_refr_get_top_obj(const lv_area_t * area_p, lv_obj_t * obj)
 
     if(lv_area_is_in(area_p, &obj->coords, 0) == false) return NULL;
     if(lv_obj_is_hidden(obj)) return NULL;
+    if(obj->spec_attr && obj->spec_attr->plane) return NULL; /*Not drawn on this plane*/
     if(lv_obj_get_layer_type(obj) != LV_LAYER_TYPE_NONE) return NULL;
     if(lv_obj_get_style_opa_internal(obj, LV_PART_MAIN) < LV_OPA_MAX) return NULL;
 
@@ -564,6 +574,9 @@ void lv_obj_refr(lv_layer_t * layer, lv_obj_t * obj)
     LV_CHECK_ARG(obj != NULL, return);
 
     if(lv_obj_is_hidden(obj)) return;
+
+    /*Objects assigned to a plane are drawn only when that plane is rendered*/
+    if(obj->spec_attr && obj->spec_attr->plane && obj->spec_attr->plane != disp_refr->plane_refr) return;
 
     /*If `opa_layered != LV_OPA_COVER` draw the widget on a new layer and blend that layer with the given opacity.*/
     const lv_opa_t opa_layered = lv_obj_get_style_opa_layered_internal(obj, LV_PART_MAIN);
@@ -1463,6 +1476,25 @@ static void draw_buf_flush(lv_display_t * disp)
      * and other buffer already contains the new rendered image. */
     if(lv_display_is_double_buffered(disp)) {
         lv_display_wait_flush(disp_refr);
+    }
+
+    if(disp->plane_ifc) {
+        /*Stage the primary plane once per refresh; the commit comes after the other planes*/
+        if(disp->plane_primary_dirty_valid) lv_area_join(&disp->plane_primary_dirty, &disp->plane_primary_dirty,
+                                                             &disp->refreshed_area);
+        else disp->plane_primary_dirty = disp->refreshed_area;
+        disp->plane_primary_dirty_valid = 1;
+
+        if(!(disp->last_area && disp->last_part)) return;
+
+        disp->plane_ifc->flush_cb(disp, disp->plane_primary, &disp->plane_primary_dirty, layer->draw_buf);
+        disp->plane_primary_dirty_valid = 0;
+        disp->plane_primary_flushed = 1;
+
+        if(lv_display_is_double_buffered(disp)) {
+            disp->buf_act = disp->buf_act == disp->buf_1 ? disp->buf_2 : disp->buf_1;
+        }
+        return;
     }
 
     disp->flushing = 1;

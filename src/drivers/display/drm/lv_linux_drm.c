@@ -53,6 +53,23 @@ typedef struct {
     uint32_t fb_handle;
 } drm_buffer_t;
 
+#define HW_PLANE_MAX 4
+
+/* Spike: one hardware plane behind an lv_display_plane_t */
+typedef struct {
+    uint32_t plane_id;
+    uint32_t count_props;
+    drmModePropertyPtr props[64];
+    drm_buffer_t bufs[BUFFER_CNT];      /* Overlays only: the primary uses drm_dev->drm_bufs */
+    lv_draw_buf_t * shadow;             /* Overlays: cached render buffer, copied to bufs at flush */
+    uint32_t next_buf;
+    drm_buffer_t * staged;              /* To show at the next commit, NULL: unchanged */
+    drm_buffer_t * shown;
+    lv_display_plane_window_t window;
+    bool in_use;
+    bool is_primary;
+} drm_hw_plane_t;
+
 typedef struct {
     int fd;
     uint32_t conn_id, enc_id, crtc_id, plane_id, crtc_idx;
@@ -78,6 +95,9 @@ typedef struct {
 #if LV_USE_LINUX_DRM_GBM_BUFFERS
     struct gbm_device * gbm_device;
 #endif
+    drm_hw_plane_t hw_planes[HW_PLANE_MAX]; /* [0] is the primary */
+    bool planes_modeset_done;
+    bool primary_alpha;
 } drm_dev_t;
 
 /**********************
@@ -206,7 +226,14 @@ lv_result_t lv_linux_drm_set_file(lv_display_t * disp, const char * file, int64_
     LV_CHECK_ARG(file != NULL, return LV_RESULT_INVALID);
     drm_dev_t * drm_dev = lv_display_get_driver_data(disp);
 
-    ret = drm_setup(drm_dev, file, connector_id, DRM_FOURCC);
+    /* A transparent primary lets planes below it show; DRM blends ARGB8888 as premultiplied */
+    uint32_t fourcc = DRM_FOURCC;
+    if(drm_dev->primary_alpha && LV_COLOR_DEPTH == 32) {
+        fourcc = DRM_FORMAT_ARGB8888;
+        lv_display_set_color_format(disp, LV_COLOR_FORMAT_ARGB8888_PREMULTIPLIED);
+    }
+
+    ret = drm_setup(drm_dev, file, connector_id, fourcc);
     if(ret) {
         return LV_RESULT_INVALID;
     }
@@ -247,6 +274,13 @@ lv_result_t lv_linux_drm_set_file(lv_display_t * disp, const char * file, int64_
     LV_LOG_INFO("Resolution is set to %" LV_PRId32 "x%" LV_PRId32 " at %" LV_PRId32 "dpi",
                 hor_res, ver_res, lv_display_get_dpi(disp));
     return LV_RESULT_OK;
+}
+
+void lv_linux_drm_set_primary_alpha(lv_display_t * disp, bool en)
+{
+    LV_CHECK_ARG(disp != NULL, return);
+    drm_dev_t * drm_dev = lv_display_get_driver_data(disp);
+    drm_dev->primary_alpha = en;
 }
 
 void lv_linux_drm_set_mode_cb(lv_display_t * disp, lv_linux_drm_select_mode_cb_t callback)
@@ -1154,6 +1188,26 @@ static void drm_del_event_cb(lv_event_t * e)
     }
 #endif
 
+#if !LV_USE_LINUX_DRM_GBM_BUFFERS
+    for(int p = 0; p < HW_PLANE_MAX; p++) {
+        drm_hw_plane_t * hw = &drm_dev->hw_planes[p];
+        for(uint32_t i = 0; i < hw->count_props; i++) drmModeFreeProperty(hw->props[i]);
+        hw->count_props = 0;
+        if(hw->is_primary) continue;
+        lv_draw_buf_destroy(hw->shadow);
+        hw->shadow = NULL;
+        for(int i = 0; i < BUFFER_CNT; i++) {
+            drm_buffer_t * b = &hw->bufs[i];
+            if(b->fb_handle) drmModeRmFB(drm_dev->fd, b->fb_handle);
+            if(b->map && b->map != MAP_FAILED) munmap(b->map, b->size);
+            if(b->handle) {
+                struct drm_mode_destroy_dumb d = { .handle = b->handle };
+                drmIoctl(drm_dev->fd, DRM_IOCTL_MODE_DESTROY_DUMB, &d);
+            }
+        }
+    }
+#endif
+
     /* Free DRM properties */
     for(uint32_t i = 0; i < drm_dev->count_plane_props; ++i) {
         if(drm_dev->plane_props[i]) {
@@ -1207,6 +1261,330 @@ static void drm_del_event_cb(lv_event_t * e)
     lv_display_set_driver_data(disp, NULL);
     lv_free(drm_dev);
 }
+
+#if !LV_USE_LINUX_DRM_GBM_BUFFERS
+/**********************
+ * Spike: plane interface
+ **********************/
+
+static int hw_plane_load_props(drm_dev_t * drm_dev, drm_hw_plane_t * hw)
+{
+    drmModeObjectPropertiesPtr props = drmModeObjectGetProperties(drm_dev->fd, hw->plane_id, DRM_MODE_OBJECT_PLANE);
+    if(!props) return -1;
+    hw->count_props = LV_MIN(props->count_props, 64);
+    for(uint32_t i = 0; i < hw->count_props; i++) hw->props[i] = drmModeGetProperty(drm_dev->fd, props->props[i]);
+    drmModeFreeObjectProperties(props);
+    return 0;
+}
+
+static int hw_plane_add_prop(drm_dev_t * drm_dev, drm_hw_plane_t * hw, const char * name, uint64_t value)
+{
+    for(uint32_t i = 0; i < hw->count_props; i++) {
+        if(lv_strcmp(hw->props[i]->name, name) == 0) {
+            return drmModeAtomicAddProperty(drm_dev->req, hw->plane_id, hw->props[i]->prop_id, value) < 0 ? -1 : 0;
+        }
+    }
+    LV_LOG_TRACE("plane %u has no %s property", hw->plane_id, name);
+    return -1;
+}
+
+static uint64_t get_plane_type(drm_dev_t * drm_dev, uint32_t plane_id)
+{
+    uint64_t type = UINT64_MAX;
+    drmModeObjectPropertiesPtr props = drmModeObjectGetProperties(drm_dev->fd, plane_id, DRM_MODE_OBJECT_PLANE);
+    if(!props) return type;
+    for(uint32_t i = 0; i < props->count_props; i++) {
+        drmModePropertyPtr prop = drmModeGetProperty(drm_dev->fd, props->props[i]);
+        if(prop && lv_strcmp(prop->name, "type") == 0) type = props->prop_values[i];
+        drmModeFreeProperty(prop);
+    }
+    drmModeFreeObjectProperties(props);
+    return type;
+}
+
+/* LVGL format -> DRM format the plane blends correctly. 0: not supported */
+static uint32_t cf_to_fourcc(lv_color_format_t cf)
+{
+    switch(cf) {
+        case LV_COLOR_FORMAT_XRGB8888:
+            return DRM_FORMAT_XRGB8888;
+        /* DRM's default "pixel blend mode" is Pre-multiplied */
+        case LV_COLOR_FORMAT_ARGB8888_PREMULTIPLIED:
+            return DRM_FORMAT_ARGB8888;
+        case LV_COLOR_FORMAT_RGB565:
+            return DRM_FORMAT_RGB565;
+        default:
+            return 0;
+    }
+}
+
+static bool hw_plane_is_used(drm_dev_t * drm_dev, uint32_t plane_id)
+{
+    for(int i = 0; i < HW_PLANE_MAX; i++) {
+        if(drm_dev->hw_planes[i].in_use && drm_dev->hw_planes[i].plane_id == plane_id) return true;
+    }
+    return false;
+}
+
+static uint32_t find_free_overlay(drm_dev_t * drm_dev, uint32_t fourcc)
+{
+    uint32_t found = 0;
+    drmModePlaneResPtr planes = drmModeGetPlaneResources(drm_dev->fd);
+    if(!planes) return 0;
+
+    for(uint32_t i = 0; i < planes->count_planes && !found; i++) {
+        drmModePlanePtr plane = drmModeGetPlane(drm_dev->fd, planes->planes[i]);
+        if(!plane) continue;
+        bool ok = (plane->possible_crtcs & (1 << drm_dev->crtc_idx)) &&
+                  !hw_plane_is_used(drm_dev, plane->plane_id) &&
+                  get_plane_type(drm_dev, plane->plane_id) == DRM_PLANE_TYPE_OVERLAY;
+        if(ok) {
+            ok = false;
+            for(uint32_t j = 0; j < plane->count_formats; j++) {
+                if(plane->formats[j] == fourcc) ok = true;
+            }
+        }
+        if(ok) found = plane->plane_id;
+        drmModeFreePlane(plane);
+    }
+    drmModeFreePlaneResources(planes);
+    return found;
+}
+
+static int alloc_dumb_sized(drm_dev_t * drm_dev, drm_buffer_t * buf, uint32_t w, uint32_t h, uint32_t bpp,
+                            uint32_t fourcc)
+{
+    struct drm_mode_create_dumb creq = { .width = w, .height = h, .bpp = bpp };
+    if(drmIoctl(drm_dev->fd, DRM_IOCTL_MODE_CREATE_DUMB, &creq) < 0) {
+        LV_LOG_ERROR("DRM_IOCTL_MODE_CREATE_DUMB fail");
+        return -1;
+    }
+    buf->handle = creq.handle;
+    buf->pitch = creq.pitch;
+    buf->size = creq.size;
+
+    struct drm_mode_map_dumb mreq = { .handle = creq.handle };
+    if(drmIoctl(drm_dev->fd, DRM_IOCTL_MODE_MAP_DUMB, &mreq)) {
+        LV_LOG_ERROR("DRM_IOCTL_MODE_MAP_DUMB fail");
+        return -1;
+    }
+    buf->offset = mreq.offset;
+    buf->map = mmap(0, creq.size, PROT_READ | PROT_WRITE, MAP_SHARED, drm_dev->fd, mreq.offset);
+    if(buf->map == MAP_FAILED) {
+        LV_LOG_ERROR("mmap fail");
+        return -1;
+    }
+    lv_memzero(buf->map, creq.size);
+
+    uint32_t handles[4] = {creq.handle}, pitches[4] = {creq.pitch}, offsets[4] = {0};
+    if(drmModeAddFB2(drm_dev->fd, w, h, fourcc, handles, pitches, offsets, &buf->fb_handle, 0)) {
+        LV_LOG_ERROR("drmModeAddFB2 fail");
+        return -1;
+    }
+    return 0;
+}
+
+static lv_result_t plane_create_cb(lv_display_t * disp, lv_display_plane_t * plane,
+                                   const lv_display_plane_config_t * config,
+                                   const lv_display_plane_window_t * window)
+{
+    drm_dev_t * drm_dev = lv_display_get_driver_data(disp);
+
+    /* The primary keeps the plane and buffers set up by lv_linux_drm_set_file() */
+    if(lv_display_get_primary_plane(disp) == NULL) {
+        drm_hw_plane_t * hw = &drm_dev->hw_planes[0];
+        hw->plane_id = drm_dev->plane_id;
+        hw->is_primary = true;
+        hw->in_use = true;
+        hw->window = *window;
+        if(hw_plane_load_props(drm_dev, hw)) return LV_RESULT_INVALID;
+        lv_display_plane_set_driver_data(plane, hw);
+        return LV_RESULT_OK;
+    }
+
+    uint32_t fourcc = cf_to_fourcc(config->cf);
+    if(fourcc == 0) {
+        LV_LOG_WARN("color format %d can't be blended by the display controller", config->cf);
+        return LV_RESULT_INVALID;
+    }
+
+    drm_hw_plane_t * hw = NULL;
+    for(int i = 1; i < HW_PLANE_MAX; i++) {
+        if(!drm_dev->hw_planes[i].in_use) {
+            hw = &drm_dev->hw_planes[i];
+            break;
+        }
+    }
+    if(hw == NULL) return LV_RESULT_INVALID;
+
+    uint32_t plane_id = find_free_overlay(drm_dev, fourcc);
+    if(plane_id == 0) {
+        LV_LOG_WARN("no free overlay plane");
+        return LV_RESULT_INVALID;
+    }
+
+    lv_memzero(hw, sizeof(*hw));
+    hw->plane_id = plane_id;
+    if(hw_plane_load_props(drm_dev, hw)) return LV_RESULT_INVALID;
+
+    uint32_t w = lv_area_get_width(&config->area);
+    uint32_t h = lv_area_get_height(&config->area);
+    uint32_t bpp = lv_color_format_get_bpp(config->cf);
+    for(int i = 0; i < BUFFER_CNT; i++) {
+        if(alloc_dumb_sized(drm_dev, &hw->bufs[i], w, h, bpp, fourcc)) return LV_RESULT_INVALID;
+    }
+
+    /* Dumb buffers are mapped uncached: render into cached memory so blending doesn't read
+     * them back, and copy the result once per frame */
+    hw->shadow = lv_draw_buf_create(w, h, config->cf, LV_STRIDE_AUTO);
+    if(hw->shadow == NULL) return LV_RESULT_INVALID;
+
+    hw->in_use = true;
+    hw->window = *window;
+    lv_display_plane_set_draw_buffers(plane, hw->shadow, NULL);
+    lv_display_plane_set_driver_data(plane, hw);
+    LV_LOG_USER("plane %u: %" LV_PRIu32 "x%" LV_PRIu32 " zpos %" LV_PRId32, plane_id, w, h, config->zpos);
+    return LV_RESULT_OK;
+}
+
+static lv_result_t plane_configure_cb(lv_display_t * disp, lv_display_plane_t * plane,
+                                      const lv_display_plane_window_t * window)
+{
+    LV_UNUSED(disp);
+    drm_hw_plane_t * hw = lv_display_plane_get_driver_data(plane);
+    hw->window = *window;
+    return LV_RESULT_OK;
+}
+
+static void plane_delete_cb(lv_display_t * disp, lv_display_plane_t * plane)
+{
+    LV_UNUSED(disp);
+    /* Spike: switched off at the next commit; its buffers are freed with the display */
+    drm_hw_plane_t * hw = lv_display_plane_get_driver_data(plane);
+    hw->window.enabled = false;
+}
+
+static void plane_flush_cb(lv_display_t * disp, lv_display_plane_t * plane, const lv_area_t * area,
+                           lv_draw_buf_t * buf)
+{
+    LV_UNUSED(area);
+    drm_dev_t * drm_dev = lv_display_get_driver_data(disp);
+    drm_hw_plane_t * hw = lv_display_plane_get_driver_data(plane);
+
+    if(!hw->is_primary) {
+        /* The other dumb buffer isn't on screen: the core waited for the previous commit */
+        drm_buffer_t * dest = &hw->bufs[hw->next_buf];
+        hw->next_buf = (hw->next_buf + 1) % BUFFER_CNT;
+        uint32_t row_size = LV_MIN(buf->header.stride, dest->pitch);
+        for(uint32_t y = 0; y < buf->header.h; y++) {
+            lv_memcpy(dest->map + y * dest->pitch, buf->data + y * buf->header.stride, row_size);
+        }
+        hw->staged = dest;
+        return;
+    }
+
+    drm_buffer_t * bufs = drm_dev->drm_bufs;
+    for(int i = 0; i < BUFFER_CNT; i++) {
+        if(bufs[i].map == buf->unaligned_data || bufs[i].map == buf->data) {
+            hw->staged = &bufs[i];
+            return;
+        }
+    }
+    LV_LOG_ERROR("flushed buffer isn't one of the plane's");
+}
+
+static void plane_commit_cb(lv_display_t * disp)
+{
+    drm_dev_t * drm_dev = lv_display_get_driver_data(disp);
+    uint32_t flags = DRM_MODE_PAGE_FLIP_EVENT | DRM_MODE_ATOMIC_NONBLOCK;
+
+    drm_dev->req = drmModeAtomicAlloc();
+
+    if(!drm_dev->planes_modeset_done) {
+        drm_add_conn_property(drm_dev, "CRTC_ID", drm_dev->crtc_id);
+        drm_add_crtc_property(drm_dev, "MODE_ID", drm_dev->blob_id);
+        drm_add_crtc_property(drm_dev, "ACTIVE", 1);
+        flags |= DRM_MODE_ATOMIC_ALLOW_MODESET;
+        drm_dev->planes_modeset_done = true;
+    }
+
+    /* Hardware order: planes below the primary, the primary, planes above (by zpos) */
+    drm_hw_plane_t * order[HW_PLANE_MAX];
+    int count = 0;
+    for(int i = 0; i < HW_PLANE_MAX; i++) {
+        if(drm_dev->hw_planes[i].in_use) order[count++] = &drm_dev->hw_planes[i];
+    }
+    for(int i = 1; i < count; i++) {
+        drm_hw_plane_t * p = order[i];
+        int j = i - 1;
+        while(j >= 0 && order[j]->window.zpos > p->window.zpos) {
+            order[j + 1] = order[j];
+            j--;
+        }
+        order[j + 1] = p;
+    }
+
+    for(int i = 0; i < count; i++) {
+        drm_hw_plane_t * hw = order[i];
+        if(hw->staged) {
+            hw->shown = hw->staged;
+            hw->staged = NULL;
+        }
+
+        if(!hw->window.enabled || hw->shown == NULL) {
+            hw_plane_add_prop(drm_dev, hw, "FB_ID", 0);
+            hw_plane_add_prop(drm_dev, hw, "CRTC_ID", 0);
+            continue;
+        }
+
+        const lv_area_t * src = &hw->window.src_area;
+        const lv_area_t * dest = &hw->window.dest_area;
+        hw_plane_add_prop(drm_dev, hw, "FB_ID", hw->shown->fb_handle);
+        hw_plane_add_prop(drm_dev, hw, "CRTC_ID", drm_dev->crtc_id);
+        hw_plane_add_prop(drm_dev, hw, "SRC_X", (uint64_t)src->x1 << 16);
+        hw_plane_add_prop(drm_dev, hw, "SRC_Y", (uint64_t)src->y1 << 16);
+        hw_plane_add_prop(drm_dev, hw, "SRC_W", (uint64_t)lv_area_get_width(src) << 16);
+        hw_plane_add_prop(drm_dev, hw, "SRC_H", (uint64_t)lv_area_get_height(src) << 16);
+        hw_plane_add_prop(drm_dev, hw, "CRTC_X", dest->x1);
+        hw_plane_add_prop(drm_dev, hw, "CRTC_Y", dest->y1);
+        hw_plane_add_prop(drm_dev, hw, "CRTC_W", lv_area_get_width(dest));
+        hw_plane_add_prop(drm_dev, hw, "CRTC_H", lv_area_get_height(dest));
+        hw_plane_add_prop(drm_dev, hw, "zpos", i);
+        hw_plane_add_prop(drm_dev, hw, "alpha", (uint64_t)hw->window.opa * 257);
+    }
+
+    if(drmModeAtomicCommit(drm_dev->fd, drm_dev->req, flags, drm_dev)) {
+        LV_LOG_ERROR("drmModeAtomicCommit failed: %s (%d)", strerror(errno), errno);
+        drmModeAtomicFree(drm_dev->req);
+        drm_dev->req = NULL;
+    }
+}
+
+static const lv_display_plane_interface_t drm_plane_interface = {
+    .create_cb = plane_create_cb,
+    .configure_cb = plane_configure_cb,
+    .delete_cb = plane_delete_cb,
+    .flush_cb = plane_flush_cb,
+    .commit_cb = plane_commit_cb,
+    .commit_wait_cb = drm_flush_wait,
+};
+
+lv_result_t lv_linux_drm_enable_planes(lv_display_t * disp)
+{
+    LV_CHECK_ARG(disp != NULL, return LV_RESULT_INVALID);
+    return lv_display_set_plane_interface(disp, &drm_plane_interface);
+}
+
+#else
+
+lv_result_t lv_linux_drm_enable_planes(lv_display_t * disp)
+{
+    LV_UNUSED(disp);
+    LV_LOG_WARN("Spike: planes need dumb buffers");
+    return LV_RESULT_INVALID;
+}
+
+#endif /*!LV_USE_LINUX_DRM_GBM_BUFFERS*/
 
 static uint32_t tick_get_cb(void)
 {

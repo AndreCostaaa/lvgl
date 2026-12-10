@@ -129,6 +129,18 @@ struct _lv_display_t {
     uint32_t inv_p;
     int32_t inv_en_cnt;
 
+    /*---------------------
+     * Planes (spike)
+     *--------------------*/
+    const lv_display_plane_interface_t * plane_ifc; /**< NULL: no planes, flush_cb is used*/
+    lv_display_plane_t * plane_primary;
+    lv_display_plane_t * plane_head;                /**< Non-primary planes*/
+    lv_display_plane_t * plane_refr;                /**< Plane being rendered, NULL: primary*/
+    lv_area_t plane_primary_dirty;                  /**< Primary area rendered since its last flush*/
+    uint32_t plane_primary_dirty_valid : 1;
+    uint32_t plane_primary_flushed : 1;             /**< The primary was flushed in this refresh*/
+    uint32_t plane_commit_pending : 1;              /**< A window changed: commit even without a flush*/
+
     lv_draw_buf_t _static_buf1; /**< Used when user pass in a raw buffer as display draw buffer */
     lv_draw_buf_t _static_buf2;
     /*---------------------

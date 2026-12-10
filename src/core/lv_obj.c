@@ -7,6 +7,7 @@
  *      INCLUDES
  *********************/
 #include "lv_obj_private.h"
+#include "../display/lv_display_plane_private.h"
 #include "../lvgl_public.h"
 #include "../misc/lv_event_private.h"
 #include "../misc/lv_style_private.h"
@@ -1323,6 +1324,8 @@ static void lv_obj_destructor(const lv_obj_class_t * class_p, lv_obj_t * obj)
     if(group) lv_group_remove_obj(obj);
 
     if(obj->spec_attr) {
+        if(obj->spec_attr->plane) lv_display_plane_remove_obj(obj);
+
         if(obj->spec_attr->children) {
             lv_free(obj->spec_attr->children);
             obj->spec_attr->children = NULL;

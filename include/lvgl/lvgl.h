@@ -51,6 +51,7 @@
 #include "debugging/test/lv_test_indev_gesture.h"
 #include "debugging/test/lv_test_screenshot_compare.h"
 #include "display/lv_display.h"
+#include "display/lv_display_plane.h"
 #include "draw/lv_color.h"
 #include "draw/lv_color_op.h"
 #include "draw/lv_draw.h"

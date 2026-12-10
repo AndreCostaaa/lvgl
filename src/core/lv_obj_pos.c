@@ -14,6 +14,7 @@
 #include "lv_obj_style_private.h"
 #include "lv_obj_private.h"
 #include "../display/lv_display_private.h"
+#include "../display/lv_display_plane_private.h"
 #include "lv_refr_private.h"
 #include "../core/lv_global.h"
 #include "lv_obj_class_private.h"
@@ -1702,6 +1703,13 @@ static lv_result_t invalidate_area_core(const lv_obj_t * obj, lv_area_t * area_t
         lv_area_increase(area_tmp, 5, 5);
     }
 #endif
+
+    /*Only the plane the object is drawn on needs a redraw*/
+    lv_display_plane_t * plane = lv_display_plane_of_obj(obj);
+    if(plane) {
+        lv_display_plane_invalidate_area(plane, area_tmp);
+        return LV_RESULT_OK;
+    }
 
     lv_result_t res = lv_inv_area(lv_obj_get_display(obj), area_tmp);
     return res;

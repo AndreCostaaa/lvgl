@@ -94,6 +94,23 @@ char * lv_linux_drm_find_device_path(void);
 void lv_linux_drm_set_mode_cb(lv_display_t * disp, lv_linux_drm_select_mode_cb_t callback);
 
 /**
+ * Spike: drive the display through the plane interface, so `lv_display_create_plane()` can use
+ * the hardware's overlay planes. Call after `lv_linux_drm_set_file()`, before the first refresh.
+ * Dumb buffers only.
+ * @param disp  a display created with `lv_linux_drm_create()`
+ * @return      LV_RESULT_INVALID if planes can't be used
+ */
+lv_result_t lv_linux_drm_enable_planes(lv_display_t * disp);
+
+/**
+ * Spike: give the primary plane premultiplied alpha (ARGB8888) instead of XRGB8888, so planes
+ * below it show where it is transparent. Call before `lv_linux_drm_set_file()`.
+ * @param disp  a display created with `lv_linux_drm_create()`
+ * @param en    true: ARGB8888 premultiplied
+ */
+void lv_linux_drm_set_primary_alpha(lv_display_t * disp, bool en);
+
+/**
  * Get the horizontal resolution of a DRM mode
  * @param mode pointer to the DRM mode object
  * @return horizontal resolution in pixels, or 0 if mode is invalid
