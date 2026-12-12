@@ -51,6 +51,14 @@ const lv_draw_buf_interface_t lv_draw_buf_cpu_interface = {
  *   GLOBAL FUNCTIONS
  **********************/
 
+lv_draw_buf_cpu_t * lv_draw_buf_cpu_get(const lv_draw_buf_t * draw_buf)
+{
+    if(!draw_buf || !draw_buf->is_cpu_buf) {
+        return NULL;
+    }
+    return (lv_draw_buf_cpu_t *)draw_buf; /*Const only in the signature: the caller can write through the buffer it passed*/
+}
+
 /**********************
  *   STATIC FUNCTIONS
  **********************/
@@ -70,6 +78,6 @@ static lv_draw_buf_t * cpu_import_unaligned(const lv_draw_buf_interface_t * ifc,
         return NULL;
     }
     draw_buf->imported = 1;
-    draw_buf->unaligned_data = data;
+    lv_draw_buf_cpu_get(draw_buf)->unaligned_data = data;
     return draw_buf;
 }

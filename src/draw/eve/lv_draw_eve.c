@@ -51,6 +51,9 @@ static lv_draw_buf_t * buf_alloc_no_memory(const lv_draw_buf_interface_t * ifc, 
 static lv_result_t buf_map(const lv_draw_buf_interface_t * ifc, lv_draw_buf_t * buf, const lv_area_t * area,
                            lv_draw_buf_access_t access, lv_draw_buf_mapping_t * mapping);
 static void buf_unmap(const lv_draw_buf_interface_t * ifc, lv_draw_buf_mapping_t * mapping);
+static lv_result_t buf_reshape(const lv_draw_buf_interface_t * ifc, lv_draw_buf_t * buf, lv_color_format_t cf,
+                               uint32_t w, uint32_t h, uint32_t stride);
+static void buf_free(const lv_draw_buf_interface_t * ifc, lv_draw_buf_t * buf);
 
 static void draw_line(lv_draw_unit_t * draw_unit, lv_layer_t * layer, const lv_area_t * clip_area,
                       const lv_draw_line_dsc_t * dsc);
@@ -103,9 +106,10 @@ void lv_draw_eve_init(void)
         .alloc_layer_cb = buf_alloc_no_memory,
         .alloc_image_cb = lv_draw_buf_cpu_alloc,
         .alloc_glyph_cb = lv_draw_buf_cpu_alloc,
-        .free_cb = lv_draw_buf_cpu_free,
+        .free_cb = buf_free,
         .map_cb = buf_map,
         .unmap_cb = buf_unmap,
+        .reshape_cb = buf_reshape,
         .ctx = draw_eve_unit,
     };
     draw_eve_unit->base_unit.buf_ifc = &draw_eve_unit->buf_ifc;
@@ -204,8 +208,6 @@ static lv_draw_buf_t * buf_alloc_no_memory(const lv_draw_buf_interface_t * ifc, 
     buf->header.cf = cf;
     buf->header.stride = stride;
     buf->header.flags = LV_IMAGE_FLAGS_MODIFIABLE | LV_IMAGE_FLAGS_ALLOCATED;
-    /*Report the size of the shape so the display can reshape the buffer, though no pixels are stored*/
-    buf->data_size = lv_draw_buf_calculate_size(w, h, cf, stride);
     return buf;
 }
 
@@ -213,7 +215,7 @@ static lv_result_t buf_map(const lv_draw_buf_interface_t * ifc, lv_draw_buf_t * 
                            lv_draw_buf_access_t access, lv_draw_buf_mapping_t * mapping)
 {
     /*The display list can't be read back, so buffers without memory can't be mapped*/
-    if(buf->data == NULL) return LV_RESULT_INVALID;
+    if(!buf->is_cpu_buf) return LV_RESULT_INVALID;
     return lv_draw_buf_cpu_map(ifc, buf, area, access, mapping);
 }
 
@@ -221,6 +223,28 @@ static void buf_unmap(const lv_draw_buf_interface_t * ifc, lv_draw_buf_mapping_t
 {
     LV_UNUSED(ifc);
     LV_UNUSED(mapping);
+}
+
+static lv_result_t buf_reshape(const lv_draw_buf_interface_t * ifc, lv_draw_buf_t * buf, lv_color_format_t cf,
+                               uint32_t w, uint32_t h, uint32_t stride)
+{
+    LV_UNUSED(ifc);
+    /*The display and layers hold no pixels, so any shape fits*/
+    if(!buf->is_cpu_buf) return LV_RESULT_OK;
+    const lv_draw_buf_cpu_t * cpu_buf = (const lv_draw_buf_cpu_t *)buf;
+    return lv_draw_buf_calculate_size(w, h, cf, stride) <= cpu_buf->data_size ? LV_RESULT_OK : LV_RESULT_INVALID;
+}
+
+static void buf_free(const lv_draw_buf_interface_t * ifc, lv_draw_buf_t * buf)
+{
+    if(buf->is_cpu_buf) {
+        lv_draw_buf_cpu_free(ifc, buf);
+        return;
+    }
+
+    /*Poison the magic before freeing so UAF access can be detected*/
+    buf->header.magic = LV_IMAGE_HEADER_DEADBEEF;
+    lv_free(buf);
 }
 
 
