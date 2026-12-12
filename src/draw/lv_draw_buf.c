@@ -193,7 +193,7 @@ lv_draw_buf_t * lv_draw_buf_cpu_import(const lv_draw_buf_interface_t * ifc, void
 void lv_draw_buf_cpu_init(lv_draw_buf_cpu_t * cpu_buf, uint32_t w, uint32_t h, lv_color_format_t cf,
                           uint32_t stride, uint8_t * data, uint32_t data_size)
 {
-    cpu_buf->base.header.magic = LV_IMAGE_HEADER_MAGIC;
+    cpu_buf->base.header.magic = LV_DRAW_BUF_HEADER_MAGIC;
     cpu_buf->base.header.w = w;
     cpu_buf->base.header.h = h;
     cpu_buf->base.header.cf = cf;
@@ -281,16 +281,11 @@ void lv_draw_buf_destroy(lv_draw_buf_t * draw_buf)
         return;
     }
     LV_PROFILER_DRAW_BEGIN;
-    if(lv_draw_buf_has_flag(draw_buf, LV_IMAGE_FLAGS_ALLOCATED) || draw_buf->imported) {
-        LV_ASSERT_FORMAT_MSG(draw_buf->header.magic == LV_IMAGE_HEADER_MAGIC,
-                             "Invalid draw buf magic: 0x%02X", draw_buf->header.magic);
+    LV_ASSERT_FORMAT_MSG(draw_buf->header.magic == LV_DRAW_BUF_HEADER_MAGIC,
+                         "Invalid draw buf magic: 0x%02X", draw_buf->header.magic);
 
-        if(draw_buf->ifc->free_cb) {
-            draw_buf->ifc->free_cb(draw_buf->ifc, draw_buf);
-        }
-    }
-    else {
-        LV_LOG_ERROR("draw buffer is not allocated, ignored");
+    if(draw_buf->ifc->free_cb) {
+        draw_buf->ifc->free_cb(draw_buf->ifc, draw_buf);
     }
     LV_PROFILER_DRAW_END;
 }
@@ -401,8 +396,6 @@ lv_draw_buf_t * lv_draw_buf_import(const lv_draw_buf_interface_t * ifc, void * d
     }
     draw_buf->ifc = ifc;
     draw_buf->read_only = read_only;
-    /*Marks the image source as a draw buffer, like the created ones*/
-    lv_draw_buf_set_flag(draw_buf, LV_IMAGE_FLAGS_ALLOCATED);
     return draw_buf;
 }
 
@@ -941,7 +934,7 @@ static lv_draw_buf_t * cpu_alloc(const lv_draw_buf_interface_t * ifc, uint32_t w
     }
 
     lv_draw_buf_cpu_init(draw_buf, w, h, cf, stride, (uint8_t *)LV_ROUND_UP((lv_uintptr_t)unaligned, align), size);
-    draw_buf->base.header.flags = LV_IMAGE_FLAGS_MODIFIABLE | LV_IMAGE_FLAGS_ALLOCATED;
+    draw_buf->base.header.flags = LV_IMAGE_FLAGS_MODIFIABLE;
     draw_buf->unaligned_data = unaligned;
     return &draw_buf->base;
 }

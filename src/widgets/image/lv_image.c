@@ -192,9 +192,6 @@ void lv_image_set_src(lv_obj_t * obj, const void * src)
 
     /*Save the source*/
     if(src_type == LV_IMAGE_SRC_VARIABLE) {
-        if(header.flags & LV_IMAGE_FLAGS_ALLOCATED) {
-        }
-
         /*If memory was allocated because of the previous `src_type` then free it*/
         if(img->src_type == LV_IMAGE_SRC_FILE || img->src_type == LV_IMAGE_SRC_SYMBOL) {
             lv_free((void *)img->src);

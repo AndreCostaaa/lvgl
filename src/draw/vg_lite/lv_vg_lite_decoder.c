@@ -715,7 +715,7 @@ static lv_result_t decoder_open(lv_image_decoder_t * decoder, lv_image_decoder_d
                 const lv_image_dsc_t * image = dsc->src;
                 lv_draw_buf_t * src_buf;
                 lv_draw_buf_t * imported_buf = NULL;
-                if(image->header.flags & LV_IMAGE_FLAGS_ALLOCATED) {
+                if(image->header.magic == LV_DRAW_BUF_HEADER_MAGIC) {
                     src_buf = (lv_draw_buf_t *)dsc->src;
                 }
                 else {

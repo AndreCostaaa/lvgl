@@ -217,7 +217,7 @@ lv_draw_buf_t * lv_draw_opengles_buf_create_from_texture(unsigned int texture, u
     if(buf == NULL) return NULL;
     buf->texture = texture;
     buf->texture_px_capacity = w * h;
-    buf->base.header.flags = LV_IMAGE_FLAGS_MODIFIABLE | LV_IMAGE_FLAGS_ALLOCATED;
+    buf->base.header.flags = LV_IMAGE_FLAGS_MODIFIABLE;
     buf->base.ifc = &g_unit->buf_ifc;
     return &buf->base;
 }
@@ -825,7 +825,7 @@ static lv_draw_opengles_buf_t * buf_create_texture(uint32_t w, uint32_t h, lv_co
     if(buf == NULL) return NULL;
 
     lv_draw_buf_t * base = &buf->base;
-    base->header.magic = LV_IMAGE_HEADER_MAGIC;
+    base->header.magic = LV_DRAW_BUF_HEADER_MAGIC;
     base->header.w = w;
     base->header.h = h;
     base->header.cf = cf;
@@ -850,7 +850,7 @@ static lv_draw_buf_t * buf_alloc_layer(const lv_draw_buf_interface_t * ifc, uint
     }
     buf->texture_px_capacity = w * h;
     buf->owns_texture = true;
-    buf->base.header.flags = LV_IMAGE_FLAGS_MODIFIABLE | LV_IMAGE_FLAGS_ALLOCATED;
+    buf->base.header.flags = LV_IMAGE_FLAGS_MODIFIABLE;
     return &buf->base;
 }
 
