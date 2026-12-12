@@ -73,8 +73,6 @@ static bool layer_cf_supported(const lv_layer_t * layer);
 
 static int32_t nema_gfx_delete(lv_draw_unit_t * draw_unit);
 
-static int32_t nema_gfx_wait_for_finish(lv_draw_unit_t * draw_unit);
-
 
 static void init_buf_interface(lv_draw_nema_gfx_unit_t * u);
 
@@ -148,7 +146,6 @@ void lv_draw_nema_gfx_init(void)
     draw_nema_gfx_unit->base_unit.buf_ifc = &draw_nema_gfx_unit->buf_ifc;
 
     draw_nema_gfx_unit->base_unit.delete_cb = nema_gfx_delete;
-    draw_nema_gfx_unit->base_unit.wait_for_finish_cb = nema_gfx_wait_for_finish;
     draw_nema_gfx_unit->base_unit.name = "NEMA_GFX";
     draw_nema_gfx_unit->base_unit.draw_cbs = &draw_cbs;
     draw_nema_gfx_unit->base_unit.fallback = lv_draw_sw_get_draw_unit();
@@ -194,14 +191,6 @@ static void init_buf_interface(lv_draw_nema_gfx_unit_t * u)
         .finish_cb = NULL,
         .ctx = u,
     };
-}
-
-static int32_t nema_gfx_wait_for_finish(lv_draw_unit_t * draw_unit)
-{
-    lv_draw_nema_gfx_unit_t * draw_nema_gfx_unit = (lv_draw_nema_gfx_unit_t *)draw_unit;
-    nema_cl_submit(&(draw_nema_gfx_unit->cl));
-    nema_cl_wait(&(draw_nema_gfx_unit->cl));
-    return 1;
 }
 
 /**
