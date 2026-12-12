@@ -8,6 +8,18 @@
 static lv_draw_buf_t * g_buf;
 static lv_draw_buf_t * g_purpose_bufs[4];   /*Image, glyph, layer, display*/
 
+/*A CPU buffer whose rows are `stride` bytes apart, whatever the interface's own stride would be*/
+static lv_draw_buf_t * create_exact_stride(uint32_t w, uint32_t h, lv_color_format_t cf, uint32_t stride)
+{
+    const uint32_t bpp = lv_color_format_get_bpp(cf);
+    const uint32_t wide = LV_MAX(w, (stride * 8 + bpp - 1) / bpp);
+    lv_draw_buf_t * buf = lv_draw_buf_create_image(lv_draw_buf_get_cpu_interface(), wide, h, cf);
+    TEST_ASSERT_NOT_NULL(buf);
+    buf = lv_draw_buf_reshape(buf, cf, w, h, stride);
+    TEST_ASSERT_NOT_NULL(buf);
+    return buf;
+}
+
 static lv_draw_buf_t * create_recording_buf(uint32_t w, uint32_t h, lv_color_format_t cf)
 {
     g_buf = lv_draw_buf_create_image(lv_draw_buf_get_cpu_interface(), w, h, cf);
@@ -433,7 +445,7 @@ void test_draw_buf_stride_adjust(void)
         TEST_ASSERT_EQUAL(LV_RESULT_INVALID, res);
 
         /*Create a larger draw buffer*/
-        lv_draw_buf_t * larger = lv_draw_buf_cpu_create(image_width, image_height, header.cf, min_stride + 100);
+        lv_draw_buf_t * larger = create_exact_stride(image_width, image_height, header.cf, min_stride + 100);
 
         /*Copy draw buffer, it should look same.*/
         lv_draw_buf_copy(larger, NULL, decoded, NULL);
@@ -480,7 +492,7 @@ void test_draw_buf_premultiply(void)
     int i;
     /* Test ARGB8888 format */
     {
-        draw_buf = lv_draw_buf_cpu_create(2, 2, LV_COLOR_FORMAT_ARGB8888, 2 * 4);
+        draw_buf = create_exact_stride(2, 2, LV_COLOR_FORMAT_ARGB8888, 2 * 4);
 
         /* Fill with test data: white with 50% alpha */
         lv_color32_t * pixel = (lv_color32_t *)lv_draw_buf_cpu_get(draw_buf)->data;
@@ -507,7 +519,7 @@ void test_draw_buf_premultiply(void)
 
     /* Test XRGB8888 format */
     {
-        draw_buf = lv_draw_buf_cpu_create(2, 2, LV_COLOR_FORMAT_XRGB8888, 2 * 4);
+        draw_buf = create_exact_stride(2, 2, LV_COLOR_FORMAT_XRGB8888, 2 * 4);
 
         /* Fill with test data: white with 50% alpha */
         lv_color32_t * pixel = (lv_color32_t *)lv_draw_buf_cpu_get(draw_buf)->data;
@@ -525,7 +537,7 @@ void test_draw_buf_premultiply(void)
 
     /* Test RGB565A8 format */
     {
-        draw_buf = lv_draw_buf_cpu_create(2, 2, LV_COLOR_FORMAT_RGB565A8, 2 * 2);
+        draw_buf = create_exact_stride(2, 2, LV_COLOR_FORMAT_RGB565A8, 2 * 2);
 
         /* Fill with test data */
         uint16_t * pixel = (uint16_t *)lv_draw_buf_cpu_get(draw_buf)->data;
@@ -550,7 +562,7 @@ void test_draw_buf_premultiply(void)
 
     /* Test ARGB8565 format */
     {
-        draw_buf = lv_draw_buf_cpu_create(2, 2, LV_COLOR_FORMAT_ARGB8565, 2 * 3);
+        draw_buf = create_exact_stride(2, 2, LV_COLOR_FORMAT_ARGB8565, 2 * 3);
 
         /* Fill with test data */
         uint8_t * pixel = lv_draw_buf_cpu_get(draw_buf)->data;
@@ -1572,25 +1584,6 @@ void test_draw_buf_cpu_get_is_null_for_a_buffer_that_is_not_a_cpu_buf(void)
     lv_memzero(&buf, sizeof(buf));
     TEST_ASSERT_NULL(lv_draw_buf_cpu_get(&buf));
     TEST_ASSERT_NULL(lv_draw_buf_cpu_get(NULL));
-}
-
-void test_draw_buf_cpu_create_keeps_the_exact_stride(void)
-{
-    /*7 RGB888 pixels packed: 21 bytes, below any aligned stride*/
-    g_buf = lv_draw_buf_cpu_create(7, 3, LV_COLOR_FORMAT_RGB888, 21);
-    TEST_ASSERT_NOT_NULL(g_buf);
-    TEST_ASSERT_EQUAL_PTR(lv_draw_buf_get_cpu_interface(), g_buf->ifc);
-    TEST_ASSERT_EQUAL_UINT32(21, g_buf->header.stride);
-    TEST_ASSERT_EQUAL_UINT32(7, g_buf->header.w);
-    TEST_ASSERT_TRUE(lv_draw_buf_cpu_get(g_buf)->data_size >= 21 * 3);
-}
-
-void test_draw_buf_cpu_create_auto_stride_is_the_import_stride(void)
-{
-    g_buf = lv_draw_buf_cpu_create(7, 3, LV_COLOR_FORMAT_RGB888, LV_STRIDE_AUTO);
-    TEST_ASSERT_NOT_NULL(g_buf);
-    TEST_ASSERT_EQUAL_UINT32(lv_draw_buf_get_import_stride(lv_draw_buf_get_cpu_interface(), 7, LV_COLOR_FORMAT_RGB888),
-                             g_buf->header.stride);
 }
 
 void test_draw_buf_cpu_free_frees_the_memory_of_an_allocated_buffer(void)

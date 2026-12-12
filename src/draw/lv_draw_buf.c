@@ -107,17 +107,6 @@ lv_draw_buf_t * lv_draw_buf_cpu_alloc(const lv_draw_buf_interface_t * ifc, uint3
     return cpu_alloc(ifc, w, h, cf, lv_draw_buf_get_import_stride(ifc, w, cf));
 }
 
-lv_draw_buf_t * lv_draw_buf_cpu_create(uint32_t w, uint32_t h, lv_color_format_t cf, uint32_t stride)
-{
-    const lv_draw_buf_interface_t * ifc = &lv_draw_buf_cpu_interface;
-    if(stride == LV_STRIDE_AUTO) stride = lv_draw_buf_get_import_stride(ifc, w, cf);
-    LV_ASSERT(stride * 8 >= w * lv_color_format_get_bpp(cf));
-
-    lv_draw_buf_t * draw_buf = cpu_alloc(ifc, w, h, cf, stride);
-    if(draw_buf) draw_buf->ifc = ifc;
-    return draw_buf;
-}
-
 void lv_draw_buf_cpu_free(const lv_draw_buf_interface_t * ifc, lv_draw_buf_t * buf)
 {
     LV_UNUSED(ifc);

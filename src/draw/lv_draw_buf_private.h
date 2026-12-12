@@ -257,18 +257,6 @@ lv_draw_buf_t * lv_draw_buf_cpu_alloc(const lv_draw_buf_interface_t * ifc, uint3
                                       lv_color_format_t cf);
 
 /**
- * Create a CPU interface buffer with an exact stride, for data whose row layout is given (e.g. a file's or an
- * upload's). Free it with `lv_draw_buf_destroy()`.
- * @param w         width in pixels
- * @param h         height in pixels
- * @param cf        color format
- * @param stride    bytes between the start of two rows, at least the row's pixels; `LV_STRIDE_AUTO` for
- *                  `lv_draw_buf_get_import_stride()`
- * @return          the new buffer, or NULL on failure
- */
-lv_draw_buf_t * lv_draw_buf_cpu_create(uint32_t w, uint32_t h, lv_color_format_t cf, uint32_t stride);
-
-/**
  * `free_cb` for buffers in CPU memory (`lv_draw_buf_cpu_t`): frees the buffer and, unless it's `imported`, its
  * memory.
  * For buffers from `lv_draw_buf_cpu_alloc()` and `lv_draw_buf_cpu_import()`. An interface with other kinds of
