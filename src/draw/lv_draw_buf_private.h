@@ -24,6 +24,24 @@ extern "C" {
  *      TYPEDEFS
  **********************/
 
+/**
+ * A draw buffer. It is never created on the stack or as a static: an interface creates it
+ * (`lv_draw_buf_create_*()`, `lv_draw_buf_import()`) and embeds it in its own struct.
+ */
+struct _lv_draw_buf_t {
+    lv_image_header_t header;
+    const lv_draw_buf_interface_t * ifc;    /**< Who owns the memory and how to map it. Used internally by lvgl */
+    uint32_t write_count;     /**< Changes after each write mapping and each draw into the buffer.
+                               *   Used internally by lvgl */
+    uint16_t map_count;       /**< Live mappings. Used internally by lvgl */
+    uint16_t write_map_count; /**< Live WRITE and RW mappings. Used internally by lvgl */
+    uint8_t imported : 1;     /**< Wraps memory from `lv_draw_buf_import()`, which LVGL never frees.
+                               *   Used internally by lvgl */
+    uint8_t read_only : 1;    /**< Imported with `LV_DRAW_BUF_IMPORT_FLAG_READ_ONLY`. Used internally by lvgl */
+    uint8_t is_cpu_buf : 1;   /**< The buffer is a `lv_draw_buf_cpu_t`: it holds the pointer to its memory.
+                               *   Used internally by lvgl */
+};
+
 typedef lv_draw_buf_t * (*lv_draw_buf_interface_alloc_cb_t)(const lv_draw_buf_interface_t * ifc, uint32_t w, uint32_t h,
                                                             lv_color_format_t cf);
 
