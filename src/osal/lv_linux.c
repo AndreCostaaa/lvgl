@@ -199,7 +199,7 @@ static lv_result_t lv_read_proc_stat(lv_linux_proc_stat_t * result)
                      &result->fields.irq, &result->fields.softirq,
                      &result->fields.steal);
 
-    fclose(fp);
+    (void)fclose(fp);
 
     if(err != LV_PROC_STAT_PARAMS_LEN) {
         LV_LOG_ERROR("Failed to parse " LV_UPTIME_MONITOR_FILE);
