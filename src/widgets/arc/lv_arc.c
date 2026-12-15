@@ -651,7 +651,7 @@ static void lv_arc_event(const lv_obj_class_t * class_p, lv_event_t * e)
 
 
         const uint32_t circumference = (uint32_t)((2U * r * 314U) / 100U);  /* Equivalent to: 2r * 3.14, avoiding floats */
-        const lv_value_precise_t tolerance_deg = (360 * lv_dpx(20U)) / circumference;
+        const uint32_t tolerance_deg = (360 * lv_dpx(20U)) / circumference;
         const uint32_t min_close_prev = (uint32_t) arc->min_close;
 
         const bool is_angle_within_bg_bounds = lv_arc_angle_within_bg_bounds(obj, angle, tolerance_deg);
@@ -696,7 +696,8 @@ static void lv_arc_event(const lv_obj_class_t * class_p, lv_event_t * e)
 
         uint32_t delta_tick = lv_tick_elaps(arc->last_tick);
         /* delta_angle_max can never be signed. delta_tick is always signed, same for ch_rate */
-        lv_value_precise_t delta_angle_max = (arc->chg_rate * delta_tick) / 1000;
+        const uint32_t max_change = (arc->chg_rate * delta_tick) / 1000;
+        lv_value_precise_t delta_angle_max = max_change;
 
         /*A single value step in degs can exceed the rate limit. Don't limit below one step.*/
         int32_t value_steps = arc->max_value - arc->min_value;
@@ -814,7 +815,7 @@ static void lv_arc_event(const lv_obj_class_t * class_p, lv_event_t * e)
         while(angle >= 360) angle -= 360;
 
         /*No tolerance if the clickable area reaches the center*/
-        lv_value_precise_t tolerance_deg = 0;
+        uint32_t tolerance_deg = 0;
         if(r > 0) {
             const uint32_t circumference = (uint32_t)((2U * r * 314U) / 100U);  /* Equivalent to: 2r * 3.14, avoiding floats */
             tolerance_deg = (360 * lv_dpx(20U)) / circumference;
@@ -1021,7 +1022,7 @@ static lv_value_precise_t get_angle(const lv_obj_t * obj)
         lv_value_precise_t indic_end = arc->indic_angle_end;
         if(arc->indic_angle_end < arc->indic_angle_start) indic_end = arc->indic_angle_end + 360;
 
-        lv_value_precise_t angle_midpoint = (int32_t)(arc->bg_angle_start + bg_end) / 2;
+        const int32_t angle_midpoint = (int32_t)(arc->bg_angle_start + bg_end) / 2;
         if(arc->indic_angle_start < angle_midpoint) angle += arc->indic_angle_start;
         else if(indic_end > angle_midpoint) angle += arc->indic_angle_end;
         else angle += angle_midpoint;
