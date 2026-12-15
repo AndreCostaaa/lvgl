@@ -12,7 +12,7 @@
 extern "C" {
 #endif
 
-void lv_test_assert_fail(void);
+__attribute__((noreturn)) void lv_test_assert_fail(void);
 
 #define LV_ASSERT_HANDLER lv_test_assert_fail();
 
