@@ -37,6 +37,7 @@ static void lv_table_constructor(const lv_obj_class_t * class_p, lv_obj_t * obj)
 static void lv_table_destructor(const lv_obj_class_t * class_p, lv_obj_t * obj);
 static void lv_table_event(const lv_obj_class_t * class_p, lv_event_t * e);
 static void draw_main(lv_event_t * e);
+static bool is_too_large(uint32_t row_cnt, uint32_t col_cnt);
 static int32_t get_row_height(lv_obj_t * obj, uint32_t row_id, const lv_font_t * font,
                               int32_t letter_space, int32_t line_space,
                               int32_t cell_left, int32_t cell_right, int32_t cell_top, int32_t cell_bottom);
@@ -226,6 +227,11 @@ void lv_table_set_row_count(lv_obj_t * obj, uint32_t row_cnt)
 
     if(table->row_cnt == row_cnt) return;
 
+    if(is_too_large(row_cnt, table->col_cnt)) {
+        LV_LOG_WARN("Too many cells");
+        return;
+    }
+
     uint32_t old_row_cnt = table->row_cnt;
     table->row_cnt         = row_cnt;
 
@@ -267,6 +273,11 @@ void lv_table_set_column_count(lv_obj_t * obj, uint32_t col_cnt)
     lv_table_t * table = (lv_table_t *)obj;
 
     if(table->col_cnt == col_cnt) return;
+
+    if(is_too_large(table->row_cnt, col_cnt)) {
+        LV_LOG_WARN("Too many cells");
+        return;
+    }
 
     uint32_t old_col_cnt = table->col_cnt;
     table->col_cnt         = col_cnt;
@@ -1192,4 +1203,13 @@ static void scroll_to_selected_cell(lv_obj_t * obj)
     }
 
 }
+
+/**
+ * Tell whether the size of the cell array in bytes doesn't fit in 32 bits
+ */
+static bool is_too_large(uint32_t row_cnt, uint32_t col_cnt)
+{
+    return col_cnt > 0 && row_cnt > UINT32_MAX / sizeof(lv_table_cell_t *) / col_cnt;
+}
+
 #endif

@@ -422,4 +422,19 @@ void test_table_items_font_change_updates_the_height(void)
     TEST_ASSERT_EQUAL_INT32(lv_obj_get_height(ref), lv_obj_get_height(table));
 }
 
+void test_table_should_refuse_a_too_large_size(void)
+{
+    /*The number of cells doesn't fit in 32 bits*/
+    const uint32_t cnt = 1U << 16;
+
+    lv_table_set_column_count(table, cnt);
+    lv_table_set_row_count(table, cnt);
+    TEST_ASSERT_EQUAL_UINT32(1, lv_table_get_row_count(table));
+
+    lv_table_set_column_count(table, 1);
+    lv_table_set_row_count(table, cnt);
+    lv_table_set_column_count(table, cnt);
+    TEST_ASSERT_EQUAL_UINT32(1, lv_table_get_column_count(table));
+}
+
 #endif
