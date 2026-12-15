@@ -813,8 +813,12 @@ static void lv_arc_event(const lv_obj_class_t * class_p, lv_event_t * e)
         while(angle < 0) angle += 360;
         while(angle >= 360) angle -= 360;
 
-        const uint32_t circumference = (uint32_t)((2U * r * 314U) / 100U);  /* Equivalent to: 2r * 3.14, avoiding floats */
-        const lv_value_precise_t tolerance_deg = (360 * lv_dpx(20U)) / circumference;
+        /*No tolerance if the clickable area reaches the center*/
+        lv_value_precise_t tolerance_deg = 0;
+        if(r > 0) {
+            const uint32_t circumference = (uint32_t)((2U * r * 314U) / 100U);  /* Equivalent to: 2r * 3.14, avoiding floats */
+            tolerance_deg = (360 * lv_dpx(20U)) / circumference;
+        }
 
         /* Check if the angle is outside the drawn background arc */
         const bool is_angle_within_bg_bounds = lv_arc_angle_within_bg_bounds(obj, angle, tolerance_deg);

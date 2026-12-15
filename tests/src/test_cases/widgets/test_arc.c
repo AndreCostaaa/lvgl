@@ -1052,4 +1052,25 @@ void test_arc_wide_box_hit_test_uses_drawn_center(void)
     lv_obj_delete(obj);
 }
 
+void test_arc_hit_test_when_filled_to_the_center(void)
+{
+    lv_obj_t * obj = create_geometry_arc(100, 100);
+    lv_obj_set_adv_hittest(obj, true);
+    lv_obj_set_style_arc_width(obj, 50, LV_PART_MAIN);
+    lv_obj_center(obj);
+    lv_arc_set_bg_angles(obj, 135, 45);
+    lv_obj_update_layout(obj);
+
+    lv_area_t coords;
+    lv_obj_get_coords(obj, &coords);
+    int32_t x = coords.x1 + lv_area_get_width(&coords) / 2;
+    int32_t y = coords.y1 + lv_area_get_height(&coords) / 2;
+
+    lv_point_t on_arc = {x, y - 25};
+    TEST_ASSERT_TRUE(lv_obj_hit_test(obj, &on_arc));
+    lv_point_t in_gap = {x, y + 25};
+    TEST_ASSERT_FALSE(lv_obj_hit_test(obj, &in_gap));
+    lv_obj_delete(obj);
+}
+
 #endif
