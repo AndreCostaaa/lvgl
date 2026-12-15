@@ -1611,7 +1611,7 @@ static void indev_proc_release(lv_indev_t * indev)
                 int32_t zoom_act_x = lv_obj_get_style_transform_scale_x_safe_internal(parent, LV_PART_MAIN);
                 int32_t zoom_act_y = lv_obj_get_style_transform_scale_y_safe_internal(parent, LV_PART_MAIN);
                 scale_x = (scale_x * zoom_act_x) >> 8;
-                scale_y = (scale_x * zoom_act_y) >> 8;
+                scale_y = (scale_y * zoom_act_y) >> 8;
                 parent = lv_obj_get_parent(parent);
             }
 
